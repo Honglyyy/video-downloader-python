@@ -1,1 +1,0 @@
-"""MediaDrop Python backend package."""

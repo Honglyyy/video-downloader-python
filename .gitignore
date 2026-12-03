@@ -3,6 +3,12 @@ __pycache__/
 .venv/
 venv/
 .vercel/
+build/
+dist/
+*.spec
+desktop/bin/
+desktop/mediadrop.ico
+desktop/mediadrop.png
 .DS_Store
 *.log
 cookies.txt

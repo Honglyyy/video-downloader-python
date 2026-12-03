@@ -1,25 +1,24 @@
-# MediaDrop — Universal Video (MP4), Audio (MP3) & Any-Format Image Downloader
+# MediaDrop — Pure Python Desktop Video, Audio & Image Downloader (Linux & Windows)
 
-MediaDrop is a full-stack media downloader & converter built with **Python (`yt-dlp`, `FFmpeg`, `Pillow`, `aiohttp`)** and a zero-build **HTML + Tailwind CSS + JavaScript** frontend ready to drag-and-drop onto **Netlify Drop**.
+MediaDrop is a native cross-platform Python desktop application built with **wxPython**, **yt-dlp**, **FFmpeg**, and **Pillow** — zero web server, zero browser UI, works cleanly on both **Linux** and **Windows**.
 
 ## Features
 
 - **MP4 Video Downloader (`yt-dlp` + FFmpeg)**
-  - Supports **1,000+ platforms** including YouTube, Instagram, X (Twitter), Facebook, TikTok, Reddit, Vimeo, Twitch, and Dailymotion.
-  - Inspects metadata, thumbnails, and exact available resolutions (`Best`, `4K 2160p`, `1440p`, `1080p`, `720p`, `480p`, `360p`).
-  - Universal H.264/AAC MP4 preference for instant playback across iOS, macOS, Windows, Android & TVs.
-  - Real-time download progress bar (percent, speed, ETA) and optional clip trimming (`Start` / `End`).
+  - Downloads MP4 videos from **YouTube, Instagram, X (Twitter), Facebook, TikTok, Reddit, Vimeo, Twitch**, and 1,000+ platforms.
+  - Fetches metadata, thumbnail preview, and exact available resolutions (`Best`, `4K 2160p`, `1440p`, `1080p`, `720p`, `480p`, `360p`).
+  - Universal H.264/AAC MP4 preference, optional clip trimming (`Start` / `End`), and real-time download progress (`%`, speed, ETA).
 - **MP3 Audio Downloader**
-  - Extract clean MP3 audio from any video or audio URL at `320`, `256`, `192`, `128`, or `96 kbps`.
-  - Automatically embeds album cover artwork & ID3 metadata tags (`title`, `artist`, `date`).
-  - Optional clip trimming (`MM:SS` or `HH:MM:SS`).
+  - Extracts clean MP3 audio from any video or music URL at `320`, `256`, `192`, `128`, or `96 kbps`.
+  - Automatically embeds album cover artwork & ID3 tags, with optional clip trimming.
 - **Universal Image Downloader & Any-Format Converter**
-  - **Download from URL**: Paste any direct image URL **or** any YouTube/Instagram/X/Facebook/webpage link to scrape & pick images from an interactive gallery.
-  - **Upload Local Files**: Drag & drop local files (single or multi-file).
-  - **Convert into 18 formats**: `PNG`, `JPG`, `WebP`, `AVIF`, `GIF`, `JXL`, `JP2`, `QOI`, `TIFF`, `BMP`, `TGA`, `PPM`, `DDS`, `EPS`, `ICO`, `ICNS`, `PDF`, and `SVG`.
-  - Batch-download multiple selected images as a converted `.zip` archive.
-  - Resize (with aspect ratio lock), quality control, transparency fill color, and EXIF metadata stripping.
-  - **Works Offline on Netlify Drop**: Local image conversion (`PNG`, `JPG`, `WebP`, `BMP`, `ICO`, `SVG`) runs 100% client-side in the browser even when no Python backend is connected!
+  - **From URL**: Paste any direct image URL **or** any YouTube/Instagram/X/Facebook/webpage link to extract selectable images with live thumbnail preview.
+  - **From Local Files**: Pick one or multiple local images from disk.
+  - **18 Output Formats**: `PNG`, `JPG`, `WebP`, `AVIF`, `GIF`, `JXL`, `JP2`, `QOI`, `TIFF`, `BMP`, `TGA`, `PPM`, `DDS`, `EPS`, `ICO`, `ICNS`, `PDF`, and `SVG`.
+  - Quality slider, resize (with aspect-ratio lock), alpha fill color picker, EXIF stripping, and optional `.ZIP` bundling.
+- **Native Desktop Integration**
+  - Saves directly to `~/Downloads/MediaDrop` (Linux) or `%USERPROFILE%\Downloads\MediaDrop` (Windows), with native **Browse...**, **Open File**, and **Show in Folder** controls.
+  - Optional local browser cookie selection (`Brave`, `Firefox`, `Chrome`, `Edge`, etc.) or `cookies.txt` loader when a platform requires sign-in.
 
 ---
 
@@ -27,117 +26,74 @@ MediaDrop is a full-stack media downloader & converter built with **Python (`yt-
 
 ```text
 video-downloader/
-├── api/
-│   └── index.py             # Vercel Python Serverless ASGI entrypoint (chunked streaming)
-├── vercel.json              # Vercel static output + /api/* serverless routing
-├── requirements.txt         # Root Python deps installed automatically by Vercel
-├── netlify-drop/            # Frontend (served by Vercel CDN OR drag-and-drop onto Netlify Drop)
-│   ├── index.html           # Main HTML + Tailwind UI
-│   ├── app.js               # Frontend logic + Vercel streaming mode + offline image converter
-│   ├── styles.css           # Custom styling & animations
-│   ├── config.js            # Optional default Python backend API URL
-│   ├── _redirects           # Netlify SPA & optional /api/* proxy rules
-│   ├── _headers             # Netlify cache & security headers
-│   └── favicon.svg
-├── backend/                 # Python yt-dlp + FFmpeg + Pillow services & local server
-│   ├── server.py            # Async aiohttp REST API + CORS + local frontend host
-│   ├── media_service.py     # yt-dlp MP4 & MP3 download engine (jobs + stateless serverless)
-│   ├── image_service.py     # Universal image extractor & 18-format converter
-│   ├── requirements.txt
-│   ├── Dockerfile
-│   └── Procfile
-├── render.yaml              # One-click Render Docker backend deployment
-├── run.sh                   # One-command local launcher
+├── desktop_app.py              # Native wxPython desktop GUI entrypoint
+├── requirements.txt            # Python desktop dependencies
+├── core/
+│   ├── __init__.py
+│   ├── media_service.py        # yt-dlp + FFmpeg MP4/MP3 engine
+│   ├── image_service.py        # Universal image scraper & 18-format converter
+│   └── desktop_bridge.py       # Cross-platform settings, Downloads folder & OS opener
+├── desktop/
+│   ├── icon.svg                # Application icon
+│   ├── launch_linux.sh         # Linux launcher script
+│   ├── install_linux.sh        # Installs MediaDrop into Linux Applications menu
+│   ├── launch_windows.bat      # Windows launcher (auto-installs .venv on first run)
+│   ├── launch_windows.vbs      # Silent Windows double-click launcher (no console window)
+│   └── build_executable.py     # PyInstaller standalone .exe / Linux binary builder
 └── tests/
-    └── test_backend.py      # Automated backend + Vercel ASGI test suite
+    └── test_desktop_app.py     # Automated core + wxPython GUI smoke tests
 ```
 
 ---
 
-## Quick Start (Local)
-
-Make sure `python3`, `ffmpeg`, and the Python packages (`aiohttp`, `httpx`, `Pillow`, `yt-dlp`) are installed, then run:
+## Running on Linux
 
 ```bash
-chmod +x run.sh
-./run.sh
+python3 desktop_app.py
 ```
 
-Open **http://localhost:8000** in your browser. Everything (MP4, MP3, Image Downloader & 18-format Converter) works immediately with zero configuration!
-
----
-
-## Deploying as a Single Serverless Project on Vercel
-
-MediaDrop includes a complete **Vercel Python Serverless** setup (`api/index.py`, `vercel.json`, and root `requirements.txt` with `imageio-ffmpeg` bundled):
-
-- **Frontend (`netlify-drop/`)** is served straight from Vercel's global Edge CDN (`outputDirectory: "netlify-drop"`).
-- **Python Backend (`api/index.py`)** runs as a pure ASGI 3.0 serverless function with **chunked streaming** (bypassing Vercel's 4.5 MB buffered response cap) and automatic `/tmp` cleanup.
-- **Auto-detected Serverless Mode**: The UI detects `"serverless": true` from `/api/health` and automatically uses single-request streaming endpoints (`/api/stream/video`, `/api/stream/audio`).
-
-### Deploy Steps (GitHub → Vercel)
-1. Push this `video-downloader/` folder to a GitHub repository.
-2. Go to **[vercel.com/new](https://vercel.com/new)** and import your repository.
-3. Keep the defaults (`Framework Preset: Other`, Root Directory: `./`) — `vercel.json` handles both the static frontend and Python `/api/*` routing automatically.
-4. Click **Deploy**!
-
-### Or Deploy via Vercel CLI
+To add **MediaDrop** to your Linux desktop application menu:
 ```bash
-npm i -g vercel
-vercel --prod
+./desktop/install_linux.sh
 ```
 
-> **Notes for Vercel Serverless:**
-> - **Inbound Upload Limit**: Local image uploads via `/api/images/convert` are subject to Vercel's inbound request body limit (4.5 MB by default); use URL conversion or local browser conversion for huge local files.
-> - **Duration**: `vercel.json` sets `maxDuration: 60` seconds (compatible with Hobby & Pro; Pro/Fluid Compute can raise this further for very long videos).
-> - **YouTube / Social Cookies**: On cloud/datacenter IPs, upload your Netscape `cookies.txt` via the **Platform Cookies / Auth** panel if YouTube/Instagram/X asks to verify sign-in.
+*(Dependencies on Fedora/Ubuntu/Arch: `python3`, `wxPython`, `yt-dlp`, `Pillow`, `httpx`, `ffmpeg` — or `pip install -r requirements.txt`.)*
 
 ---
 
-## Deploying with Netlify Drop
+## Running on Windows 10 / 11
 
-> **Why two parts?** Netlify Drop hosts static frontend folders (`HTML`/`CSS`/`JS`) only — it cannot execute Python binaries like `yt-dlp` and `ffmpeg` directly. MediaDrop solves this cleanly by keeping the entire UI in `netlify-drop/` (drag-and-drop ready) and connecting it to your Python backend over HTTPS/CORS (while still running local image conversion offline in the browser!).
-
-### Step 1: Host the Python Backend (pick one)
-
-- **Option A — Render / Railway / Fly.io (Recommended, always online)**
-  Deploy this repo using `backend/Dockerfile` (or `render.yaml` on Render). You will get an HTTPS URL like `https://mediadrop-backend.onrender.com`.
-- **Option B — Your Own Computer (Instant via Cloudflare Tunnel)**
-  Run `./run.sh` locally, then expose port `8000` over HTTPS:
-  ```bash
-  cloudflared tunnel --url http://localhost:8000
-  ```
-  Copy the generated `https://....trycloudflare.com` URL.
-
-### Step 2: Configure the Frontend (optional before dropping)
-
-Either:
-- **Edit `netlify-drop/config.js`** and set `API_BASE_URL: "https://your-backend-url"`, **OR**
-- **Uncomment the proxy line in `netlify-drop/_redirects`**:
-  ```text
-  /api/*  https://your-backend-url/api/:splat  200
-  ```
-- **Or skip editing completely** — you can drop `netlify-drop/` as-is and click the **Backend Offline · Setup** pill in the top-right navbar to enter and save your backend URL directly in the browser!
-
-### Step 3: Drag & Drop onto Netlify Drop
-
-1. Visit **https://app.netlify.com/drop**
-2. Drag the **`netlify-drop/`** folder straight onto the drop zone.
-3. Your live site is published in seconds!
+1. Install [Python 3.10+](https://www.python.org/downloads/) (check **"Add Python to PATH"**).
+2. Double-click **`desktop\launch_windows.vbs`** (no console window) or **`desktop\launch_windows.bat`**.
+   - On first run it automatically creates `.venv`, installs `requirements.txt` (including **`imageio-ffmpeg`** so `ffmpeg.exe` works out of the box), and launches MediaDrop!
 
 ---
 
-## Optional Environment Variables (Backend)
+## Building a Single Windows Setup Installer (`MediaDrop-Setup.exe`)
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `HOST` | `0.0.0.0` | Bind host |
-| `PORT` | `8000` | Listen port |
-| `CORS_ALLOW_ORIGINS` | `*` | Allowed frontend origins (comma-separated or `*`) |
-| `YTDLP_COOKIES_FILE` | *(unset)* | Path to Netscape `cookies.txt` for age-restricted or login-gated Instagram/Facebook/X posts |
-| `YTDLP_COOKIES_FROM_BROWSER` | *(unset)* | Browser name (e.g. `chrome`, `firefox`) to borrow local cookies when running on your own machine |
-| `JOB_TTL_SECONDS` | `1800` | Auto-cleanup age for finished download temp files |
-| `MAX_IMAGE_BYTES` | `52428800` | Max image upload/download size (50 MB) |
+`MediaDrop-Setup.exe` is a single self-contained Windows Setup wizard (built with **PyInstaller + Inno Setup 6**) that installs MediaDrop along with **Python, wxPython, yt-dlp, FFmpeg, Pillow, httpx, and Deno** and automatically creates **Desktop + Start Menu shortcuts** and an **Uninstaller** — no manual Python installation needed on the target Windows PC!
+
+### Option A: Automatic Build via GitHub Actions (No Windows PC Required!)
+1. Push this repo to GitHub (`git push`).
+2. Open your GitHub repo → **Actions** tab → click the latest **Build Windows Installer (MediaDrop-Setup.exe)** run.
+3. Under **Artifacts**, download **`MediaDrop-Windows-Setup-Installer`** (`MediaDrop-Setup.exe`).
+4. Send **`MediaDrop-Setup.exe`** to any Windows 10/11 PC — double-clicking it installs the app, all dependencies, and Desktop/Start Menu shortcuts automatically!
+
+*(Bonus: pushing a version tag like `git tag v1.0.0 && git push origin v1.0.0` automatically creates a GitHub Release with direct download links for `MediaDrop-Setup.exe` and `MediaDrop-Windows-Portable.zip`.)*
+
+### Option B: Build Locally on a Windows PC
+```cmd
+pip install pyinstaller -r requirements.txt
+choco install innosetup -y
+python desktop\build_executable.py --installer
+```
+Output: `dist\MediaDrop-Setup.exe` (installer) and `dist\MediaDrop\MediaDrop.exe` (portable).
+
+### Build Standalone Linux Binary
+```bash
+pip install pyinstaller -r requirements.txt
+python3 desktop/build_executable.py
+```
 
 ---
 
@@ -145,5 +101,5 @@ Either:
 
 ```bash
 python3 -m unittest discover -s tests -v
+python3 desktop_app.py --smoke-test
 ```
-# video-downloader-python

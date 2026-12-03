@@ -7,20 +7,26 @@ X (Twitter), TikTok, Vimeo, Reddit, Twitch, SoundCloud, Dailymotion, and more.
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 import urllib.parse
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 
 import yt_dlp
 from yt_dlp.utils import DownloadError, download_range_func
 
+from .desktop_bridge import save_file_to_downloads
 from .image_service import find_ffmpeg, sanitize_filename
+
+ProgressCallback = Callable[[float, str, str, str], None]  # (percent, stage_text, speed, eta)
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 JOB_TTL_SECONDS = int(os.environ.get("JOB_TTL_SECONDS", "1800"))  # 30 minutes
@@ -162,6 +168,50 @@ def validate_media_url(url: str) -> str:
     return raw
 
 
+def _resolve_env_cookiefile() -> str | None:
+    """Resolve server-configured cookies from file path, base64 env var, or raw text env var."""
+    env_cookies_file = os.environ.get("YTDLP_COOKIES_FILE", "").strip()
+    if env_cookies_file and os.path.exists(env_cookies_file):
+        return env_cookies_file
+
+    raw_txt = ""
+    b64_val = os.environ.get("YTDLP_COOKIES_B64", "").strip()
+    if b64_val:
+        try:
+            raw_txt = base64.b64decode(b64_val).decode("utf-8", errors="replace").strip()
+        except Exception:
+            raw_txt = ""
+    if not raw_txt:
+        raw_txt = os.environ.get("YTDLP_COOKIES_TXT", "").strip()
+
+    if raw_txt:
+        target = os.path.join(tempfile.gettempdir(), "mediadrop_env_cookies.txt")
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(raw_txt + "\n")
+        return target
+    return None
+
+
+def _find_js_runtimes() -> dict[str, dict[str, Any]]:
+    """Locate available JS runtimes on PATH or bundled alongside frozen executable (e.g. deno.exe)."""
+    search_dirs: list[Path] = []
+    if getattr(sys, "frozen", False):
+        search_dirs.append(Path(sys.executable).resolve().parent)
+        if hasattr(sys, "_MEIPASS"):
+            search_dirs.append(Path(sys._MEIPASS))  # type: ignore[attr-defined]
+    search_dirs.append(Path(__file__).resolve().parent.parent / "desktop" / "bin")
+
+    runtimes: dict[str, dict[str, Any]] = {}
+    ext = ".exe" if sys.platform.startswith("win") else ""
+    for rt, exe in (("deno", "deno"), ("node", "node"), ("bun", "bun"), ("quickjs", "qjs")):
+        bundled = next((str(d / f"{exe}{ext}") for d in search_dirs if (d / f"{exe}{ext}").is_file()), None)
+        found = bundled or shutil.which(exe)
+        if found:
+            runtimes[rt] = {"path": found}
+    return runtimes
+
+
 def _base_ytdlp_opts(
     cookies_from_browser: str | None = None,
     cookiefile_path: str | None = None,
@@ -192,20 +242,16 @@ def _base_ytdlp_opts(
             raise ValueError(f"Unsupported browser for cookies: '{cookies_from_browser}'.")
         opts["cookiesfrombrowser"] = (browser,)
     else:
-        env_cookies_file = os.environ.get("YTDLP_COOKIES_FILE", "").strip()
-        if env_cookies_file and os.path.exists(env_cookies_file):
-            opts["cookiefile"] = env_cookies_file
+        resolved_env_file = _resolve_env_cookiefile()
+        if resolved_env_file:
+            opts["cookiefile"] = resolved_env_file
+        else:
+            env_cookies_browser = os.environ.get("YTDLP_COOKIES_FROM_BROWSER", "").strip().lower()
+            if env_cookies_browser and env_cookies_browser in ALLOWED_BROWSERS:
+                opts["cookiesfrombrowser"] = (env_cookies_browser,)
 
-        env_cookies_browser = os.environ.get("YTDLP_COOKIES_FROM_BROWSER", "").strip().lower()
-        if env_cookies_browser and not env_cookies_file and env_cookies_browser in ALLOWED_BROWSERS:
-            opts["cookiesfrombrowser"] = (env_cookies_browser,)
-
-    # Auto-enable available JS runtime (node/bun/quickjs) alongside deno for YouTube extraction
-    js_runtimes: dict[str, dict[str, Any]] = {}
-    for rt, exe in (("deno", "deno"), ("node", "node"), ("bun", "bun"), ("quickjs", "qjs")):
-        found = shutil.which(exe)
-        if found:
-            js_runtimes[rt] = {"path": found}
+    # Auto-enable available JS runtime (bundled deno.exe, PATH deno/node/bun/qjs) for YouTube extraction
+    js_runtimes = _find_js_runtimes()
     if js_runtimes:
         opts["js_runtimes"] = js_runtimes
 
@@ -221,8 +267,8 @@ def _friendly_ytdlp_error(exc: Exception) -> str:
     if "not a bot" in low or "confirm you’re not a bot" in low or "confirm you're not a bot" in low:
         return (
             "YouTube requested account sign-in to verify this session. "
-            "Open 'Platform Cookies / Auth' above to select your signed-in browser (e.g. Chrome/Firefox) "
-            "or upload your cookies.txt file."
+            "Select your signed-in browser (e.g. Brave, Firefox, Chrome) in the Cookies selector "
+            "or load a cookies.txt file."
         )
     if (
         "sign in" in low
@@ -233,7 +279,7 @@ def _friendly_ytdlp_error(exc: Exception) -> str:
     ):
         return (
             "This platform requires login/cookies to access this post (private, age-restricted, or login-walled). "
-            "Open 'Platform Cookies / Auth' above to use your signed-in browser cookies or upload cookies.txt."
+            "Select your signed-in browser in the Cookies selector or load a cookies.txt file."
         )
     if "private video" in low or "unavailable" in low:
         return "This video is private, removed, or unavailable."
@@ -249,10 +295,8 @@ def _friendly_ytdlp_error(exc: Exception) -> str:
 def get_engine_info() -> dict[str, Any]:
     ffmpeg_path = find_ffmpeg()
     magick_path = shutil.which("magick")
-    js_runtime = next(
-        (rt for rt, exe in (("deno", "deno"), ("node", "node"), ("bun", "bun"), ("quickjs", "qjs")) if shutil.which(exe)),
-        None,
-    )
+    js_runtimes = _find_js_runtimes()
+    js_runtime = next(iter(js_runtimes.keys()), None)
     ffmpeg_ver = ""
     if ffmpeg_path:
         import subprocess
@@ -269,7 +313,10 @@ def get_engine_info() -> dict[str, Any]:
         "imagemagick_available": bool(magick_path),
         "js_runtime": js_runtime,
         "cookies_configured": bool(
-            os.environ.get("YTDLP_COOKIES_FILE") or os.environ.get("YTDLP_COOKIES_FROM_BROWSER")
+            os.environ.get("YTDLP_COOKIES_FILE")
+            or os.environ.get("YTDLP_COOKIES_FROM_BROWSER")
+            or os.environ.get("YTDLP_COOKIES_B64")
+            or os.environ.get("YTDLP_COOKIES_TXT")
         ),
     }
 
@@ -601,7 +648,20 @@ class MediaService:
                 job.completed_at = time.time()
                 self._delete_job_files(job)
 
-    def _attach_hooks(self, opts: dict[str, Any], job: DownloadJob, ext_label: str) -> None:
+    def _attach_hooks(
+        self,
+        opts: dict[str, Any],
+        job: DownloadJob,
+        ext_label: str,
+        on_progress: ProgressCallback | None = None,
+    ) -> None:
+        def _emit() -> None:
+            if on_progress:
+                try:
+                    on_progress(job.progress, job.stage_text, job.speed, job.eta)
+                except Exception:
+                    pass
+
         def progress_hook(d: dict[str, Any]) -> None:
             status = d.get("status")
             if status == "downloading":
@@ -625,12 +685,14 @@ class MediaService:
                 job.stage_text = f"Downloading stream ({_format_bytes(dl)}" + (
                     f" / {_format_bytes(tot)})" if tot else ")"
                 )
+                _emit()
             elif status == "finished":
                 job.status = "processing"
                 job.progress = max(job.progress, 92.0)
                 job.speed = ""
                 job.eta = ""
                 job.stage_text = f"Processing & converting to {ext_label} with FFmpeg..."
+                _emit()
 
         def postprocessor_hook(d: dict[str, Any]) -> None:
             pp_status = d.get("status")
@@ -639,8 +701,10 @@ class MediaService:
                 job.status = "processing"
                 job.progress = max(job.progress, 94.0)
                 job.stage_text = f"Finalizing {ext_label} ({pp_name})..."
+                _emit()
             elif pp_status == "finished":
                 job.progress = max(job.progress, 98.0)
+                _emit()
 
         opts["progress_hooks"] = [progress_hook]
         opts["postprocessor_hooks"] = [postprocessor_hook]
@@ -696,6 +760,7 @@ class MediaService:
         end_sec: float | None,
         cookies_from_browser: str | None = None,
         cookies_txt: str | None = None,
+        on_progress: ProgressCallback | None = None,
     ) -> None:
         cookiefile_path = _write_temp_cookiefile(cookies_txt, job.work_dir) if cookies_txt else None
         opts = _base_ytdlp_opts(
@@ -733,7 +798,7 @@ class MediaService:
             {"key": "FFmpegMetadata", "add_metadata": True},
         ]
         self._apply_trim_range(opts, start_sec, end_sec)
-        self._attach_hooks(opts, job, "MP4")
+        self._attach_hooks(opts, job, "MP4", on_progress=on_progress)
 
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(job.url, download=True)
@@ -768,6 +833,7 @@ class MediaService:
         end_sec: float | None,
         cookies_from_browser: str | None = None,
         cookies_txt: str | None = None,
+        on_progress: ProgressCallback | None = None,
     ) -> None:
         cookiefile_path = _write_temp_cookiefile(cookies_txt, job.work_dir) if cookies_txt else None
         opts = _base_ytdlp_opts(
@@ -792,7 +858,7 @@ class MediaService:
 
         opts["postprocessors"] = postprocessors
         self._apply_trim_range(opts, start_sec, end_sec)
-        self._attach_hooks(opts, job, "MP3")
+        self._attach_hooks(opts, job, "MP3", on_progress=on_progress)
 
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(job.url, download=True)
@@ -816,19 +882,35 @@ class MediaService:
         if cookiefile_path and os.path.exists(cookiefile_path):
             os.remove(cookiefile_path)
 
-    async def download_video_stateless(
+    # ------------------------------------------------------------------
+    # Direct Synchronous Methods for Native Desktop GUI Worker Threads
+    # ------------------------------------------------------------------
+    def inspect_sync(
         self,
         url: str,
+        cookies_from_browser: str | None = None,
+        cookies_txt: str | None = None,
+    ) -> dict[str, Any]:
+        validated = validate_media_url(url)
+        try:
+            return _inspect_url_sync(validated, cookies_from_browser, cookies_txt)
+        except DownloadError as exc:
+            raise ValueError(_friendly_ytdlp_error(exc)) from exc
+        except Exception as exc:
+            raise ValueError(_friendly_ytdlp_error(exc)) from exc
+
+    def download_video_direct(
+        self,
+        url: str,
+        dest_dir: str,
         quality: str = "best",
         compat_h264: bool = True,
         start_time: str | None = None,
         end_time: str | None = None,
         cookies_from_browser: str | None = None,
         cookies_txt: str | None = None,
-    ) -> DownloadJob:
-        """Single-invocation MP4 download for stateless serverless runtimes (e.g. Vercel).
-        Caller is responsible for removing `job.work_dir` after streaming.
-        """
+        on_progress: ProgressCallback | None = None,
+    ) -> dict[str, Any]:
         validated = validate_media_url(url)
         q = str(quality or "best").strip().lower()
         if q not in ALLOWED_VIDEO_QUALITIES:
@@ -838,17 +920,12 @@ class MediaService:
         if start_sec is not None and end_sec is not None and end_sec <= start_sec:
             raise ValueError("Clip end time must be greater than start time.")
 
-        work_dir = tempfile.mkdtemp(prefix="mediadrop_sl_")
-        job = DownloadJob(
-            job_id=uuid.uuid4().hex[:16],
-            mode="video",
-            url=validated,
-            mime_type="video/mp4",
-            work_dir=work_dir,
-        )
+        work_dir = tempfile.mkdtemp(prefix="mediadrop_dl_")
+        job = DownloadJob(job_id=uuid.uuid4().hex[:16], mode="video", url=validated, mime_type="video/mp4", work_dir=work_dir)
         try:
-            await asyncio.to_thread(
-                self._download_video_sync,
+            if on_progress:
+                on_progress(2.0, "Connecting to platform...", "", "")
+            self._download_video_sync(
                 job,
                 q,
                 bool(compat_h264),
@@ -856,20 +933,23 @@ class MediaService:
                 end_sec,
                 cookies_from_browser,
                 cookies_txt,
+                on_progress=on_progress,
             )
-            job.status = "completed"
-            job.progress = 100.0
-            return job
+            saved = save_file_to_downloads(job.file_path, job.filename, dest_folder=dest_dir)
+            if on_progress:
+                on_progress(100.0, f"Saved: {saved['filename']}", "", "")
+            return {**saved, "title": job.title, "platform": job.platform}
         except DownloadError as exc:
-            shutil.rmtree(work_dir, ignore_errors=True)
             raise ValueError(_friendly_ytdlp_error(exc)) from exc
         except Exception as exc:
-            shutil.rmtree(work_dir, ignore_errors=True)
             raise ValueError(_friendly_ytdlp_error(exc)) from exc
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
 
-    async def download_audio_stateless(
+    def download_audio_direct(
         self,
         url: str,
+        dest_dir: str,
         bitrate: str = "192",
         embed_thumbnail: bool = True,
         embed_metadata: bool = True,
@@ -877,10 +957,8 @@ class MediaService:
         end_time: str | None = None,
         cookies_from_browser: str | None = None,
         cookies_txt: str | None = None,
-    ) -> DownloadJob:
-        """Single-invocation MP3 download for stateless serverless runtimes (e.g. Vercel).
-        Caller is responsible for removing `job.work_dir` after streaming.
-        """
+        on_progress: ProgressCallback | None = None,
+    ) -> dict[str, Any]:
         validated = validate_media_url(url)
         br = str(bitrate or "192").strip()
         if br not in ALLOWED_MP3_BITRATES:
@@ -890,17 +968,12 @@ class MediaService:
         if start_sec is not None and end_sec is not None and end_sec <= start_sec:
             raise ValueError("Clip end time must be greater than start time.")
 
-        work_dir = tempfile.mkdtemp(prefix="mediadrop_sl_")
-        job = DownloadJob(
-            job_id=uuid.uuid4().hex[:16],
-            mode="audio",
-            url=validated,
-            mime_type="audio/mpeg",
-            work_dir=work_dir,
-        )
+        work_dir = tempfile.mkdtemp(prefix="mediadrop_dl_")
+        job = DownloadJob(job_id=uuid.uuid4().hex[:16], mode="audio", url=validated, mime_type="audio/mpeg", work_dir=work_dir)
         try:
-            await asyncio.to_thread(
-                self._download_audio_sync,
+            if on_progress:
+                on_progress(2.0, "Connecting to platform...", "", "")
+            self._download_audio_sync(
                 job,
                 br,
                 bool(embed_thumbnail),
@@ -909,13 +982,16 @@ class MediaService:
                 end_sec,
                 cookies_from_browser,
                 cookies_txt,
+                on_progress=on_progress,
             )
-            job.status = "completed"
-            job.progress = 100.0
-            return job
+            saved = save_file_to_downloads(job.file_path, job.filename, dest_folder=dest_dir)
+            if on_progress:
+                on_progress(100.0, f"Saved: {saved['filename']}", "", "")
+            return {**saved, "title": job.title, "platform": job.platform}
         except DownloadError as exc:
-            shutil.rmtree(work_dir, ignore_errors=True)
             raise ValueError(_friendly_ytdlp_error(exc)) from exc
         except Exception as exc:
-            shutil.rmtree(work_dir, ignore_errors=True)
             raise ValueError(_friendly_ytdlp_error(exc)) from exc
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
