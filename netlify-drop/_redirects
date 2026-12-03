@@ -1,0 +1,7 @@
+# Netlify Drop Redirects & Optional API Proxy
+#
+# OPTIONAL: To proxy `/api/*` through Netlify (eliminating CORS and hiding your backend URL),
+# uncomment the line below and replace with your deployed Python backend URL before dropping:
+# /api/*  https://your-mediadrop-backend.onrender.com/api/:splat  200
+
+/*  /index.html  200

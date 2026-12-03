@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: mediadrop-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: CORS_ALLOW_ORIGINS
+        value: "*"
